@@ -1,0 +1,64 @@
+--- old_vmx.c	2026-06-19 14:42:39.000000000 +0300
++++ new_vmx.c	2026-06-27 17:52:58.477400976 +0300
+@@ -2600,6 +2600,10 @@
+ 	u64 misc_msr;
+ 	int i;
+ 
++	// patch
++	_cpu_based_exec_control |= CPU_BASED_RDTSC_EXITING;
++	// patch
++
+ 	/*
+ 	 * LOAD/SAVE_DEBUG_CONTROLS are absent because both are mandatory.
+ 	 * SAVE_IA32_PAT and SAVE_IA32_EFER are absent because KVM always
+@@ -4521,6 +4525,8 @@
+ 				CPU_BASED_MONITOR_EXITING);
+ 	if (kvm_hlt_in_guest(vmx->vcpu.kvm))
+ 		exec_control &= ~CPU_BASED_HLT_EXITING;
++
++	exec_control |= CPU_BASED_RDTSC_EXITING;
+ 	return exec_control;
+ }
+ 
+@@ -6092,6 +6098,33 @@
+  * may resume.  Otherwise they set the kvm_run parameter to indicate what needs
+  * to be done to userspace and return 0.
+  */
++
++static uint64_t last_usermod_rdtsc = 0;
++
++static int handle_rdtsc(struct kvm_vcpu *vcpu)
++{
++	uint64_t current_time = rdtsc();
++
++	if (last_usermod_rdtsc == 0) {
++		last_usermod_rdtsc = current_time;
++	}
++    
++    if (vmx_get_cpl(vcpu) == 3) {
++        // pr_info_ratelimited("detected ring-3 rdtsc call, huyarim ebat");
++		last_usermod_rdtsc += 30;
++		current_time = last_usermod_rdtsc;
++    }
++
++    u32 eax = (u32)(current_time & 0xFFFFFFFF);
++    u32 edx = (u32)(current_time >> 32);
++
++    kvm_rax_write(vcpu, eax);
++    kvm_rdx_write(vcpu, edx);
++
++    return kvm_skip_emulated_instruction(vcpu);
++}
++
++
+ static int (*kvm_vmx_exit_handlers[])(struct kvm_vcpu *vcpu) = {
+ 	[EXIT_REASON_EXCEPTION_NMI]           = handle_exception_nmi,
+ 	[EXIT_REASON_EXTERNAL_INTERRUPT]      = handle_external_interrupt,
+@@ -6145,6 +6178,7 @@
+ 	[EXIT_REASON_ENCLS]		      = handle_encls,
+ 	[EXIT_REASON_BUS_LOCK]                = handle_bus_lock_vmexit,
+ 	[EXIT_REASON_NOTIFY]		      = handle_notify,
++	[EXIT_REASON_RDTSC]                   = handle_rdtsc,
+ };
+ 
+ static const int kvm_vmx_max_exit_handlers =
